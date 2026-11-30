@@ -236,10 +236,13 @@
       const cheekLeftX = leftCheek.x * width, cheekLeftY = leftCheek.y * height;
       const cheekRightX = rightCheek.x * width, cheekRightY = rightCheek.y * height;
       const faceWidth = Math.hypot(rightX - leftX, rightY - leftY);
-      if (!Number.isFinite(faceWidth) || faceWidth < 25) return null;
+      const cheekSpan = Math.hypot(cheekRightX - cheekLeftX, cheekRightY - cheekLeftY);
+      if (!Number.isFinite(faceWidth) || faceWidth < 25
+          || !Number.isFinite(cheekSpan) || cheekSpan <= 0) return null;
 
       return {
         faceWidth: faceWidth,
+        cheekSpan: cheekSpan,
         centerX: (leftX + rightX) / 2,
         foreheadX: forehead.x * width,
         foreheadY: forehead.y * height,
@@ -257,15 +260,19 @@
       };
     }
 
-    // 투명 PNG를 얼굴 기준점에 회전·배치해 미리보기와 사진에 같이 그립니다.
-    function drawFaceGraphic(context, graphic, x, y, drawWidth, roll, scale) {
+    // PNG 안의 기준점을 얼굴 특징점에 맞춰 회전·배치합니다.
+    function drawFaceGraphic(context, graphic, x, y, drawWidth, roll, scale, anchorX, anchorY) {
       if (!graphic || !graphic.complete || !graphic.naturalWidth || drawWidth <= 0) return false;
       const size = drawWidth * (scale || 1);
       const drawHeight = size * graphic.naturalHeight / graphic.naturalWidth;
+      const imageAnchorX = Number.isFinite(anchorX) ? anchorX : 0.5;
+      const imageAnchorY = Number.isFinite(anchorY) ? anchorY : 0.5;
       context.save();
       context.translate(x, y);
       context.rotate(roll);
-      context.drawImage(graphic, -size / 2, -drawHeight / 2, size, drawHeight);
+      context.drawImage(
+        graphic, -size * imageAnchorX, -drawHeight * imageAnchorY, size, drawHeight
+      );
       context.restore();
       return true;
     }
@@ -317,38 +324,38 @@
       );
     }
 
-    // 코와 입술 스티커를 코끝과 입 사이에 정렬합니다.
+    // PNG 안의 코 그림 기준점을 실제 코 랜드마크에 맞춥니다.
     function drawNose(context, face, width, height) {
       const metrics = getFaceMetrics(face, width, height);
       if (!metrics) return false;
       return drawFaceGraphic(
         context, filterGraphics.nose, metrics.noseX,
-        metrics.noseY + metrics.faceWidth * 0.12,
-        metrics.faceWidth * 0.86, metrics.roll
+        metrics.noseY,
+        metrics.faceWidth * 0.9, metrics.roll, 1, 0.5, 0.45
       );
     }
 
-    // 별 장식 PNG를 양 볼 높이에 맞춰 그립니다.
+    // PNG 안의 양쪽 큰 별을 두 볼 랜드마크 간격과 높이에 맞춥니다.
     function drawSparkle(context, face, width, height) {
       const metrics = getFaceMetrics(face, width, height);
-      if (!metrics) return false;
+      if (!metrics || metrics.cheekSpan <= 0) return false;
       return drawFaceGraphic(
-        context, filterGraphics.sparkle, metrics.centerX,
-        metrics.mouthY - metrics.faceWidth * 0.13,
-        metrics.faceWidth * 1.22, metrics.roll
+        context, filterGraphics.sparkle, metrics.cheekCenterX,
+        metrics.cheekCenterY,
+        metrics.cheekSpan / 0.6, metrics.roll, 1, 0.5, 0.36
       );
     }
 
-    // 풍선껌을 입에 맞춰 놓고 실시간 미리보기에서 숨 쉬듯 움직입니다.
+    // 풍선껌 PNG의 코를 얼굴 코에 맞춰 입 부분까지 자연스럽게 덮습니다.
     function drawBubblegum(context, face, width, height, timestamp) {
       const metrics = getFaceMetrics(face, width, height);
       if (!metrics) return false;
-      const pulse = 1 + Math.sin(timestamp / 180) * 0.055;
-      const bounce = Math.sin(timestamp / 240) * metrics.faceWidth * 0.012;
+      const pulse = 1 + Math.sin(timestamp / 180) * 0.035;
+      const drawWidth = metrics.faceWidth * 1.05;
       return drawFaceGraphic(
-        context, filterGraphics.bubblegum, metrics.mouthX,
-        metrics.mouthY + metrics.faceWidth * 0.12 + bounce,
-        metrics.faceWidth * 0.84, metrics.roll, pulse
+        context, filterGraphics.bubblegum, metrics.noseX,
+        metrics.noseY,
+        drawWidth, metrics.roll, pulse, 0.5, 0.25
       );
     }
 
@@ -357,9 +364,9 @@
       const pulse = 0.24 + (Math.sin(timestamp / 260) + 1) * 0.07;
       const radius = metrics.faceWidth * 0.42;
       const lights = [
-        { x: metrics.centerX - metrics.faceWidth * 0.34, y: metrics.foreheadY + metrics.faceWidth * 0.20, color: '255, 55, 153' },
-        { x: metrics.centerX + metrics.faceWidth * 0.34, y: metrics.foreheadY + metrics.faceWidth * 0.37, color: '48, 203, 255' },
-        { x: metrics.centerX, y: metrics.chinY - metrics.faceWidth * 0.02, color: '255, 220, 55' }
+        { x: metrics.centerX - metrics.faceWidth * 0.52, y: metrics.foreheadY + metrics.faceWidth * 0.34, color: '255, 55, 153' },
+        { x: metrics.centerX + metrics.faceWidth * 0.52, y: metrics.foreheadY + metrics.faceWidth * 0.34, color: '48, 203, 255' },
+        { x: metrics.centerX, y: metrics.foreheadY - metrics.faceWidth * 0.16, color: '255, 220, 55' }
       ];
 
       context.save();
@@ -374,15 +381,15 @@
       context.restore();
     }
 
-    // 헤드폰 PNG를 머리와 귀 전체 폭에 맞춰 회전해 배치합니다.
+    // PNG의 머리띠 기준점을 이마 위에 두고 이어컵이 양쪽 귀를 감싸게 합니다.
     function drawPartyHeadphones(context, face, width, height, timestamp) {
       const metrics = getFaceMetrics(face, width, height);
       if (!metrics) return false;
       drawPartyLights(context, metrics, timestamp);
       return drawFaceGraphic(
         context, filterGraphics.party, metrics.centerX,
-        (metrics.foreheadY + metrics.chinY) / 2,
-        metrics.faceWidth * 1.9, metrics.roll
+        metrics.foreheadY - metrics.faceWidth * 0.08,
+        metrics.faceWidth * 1.9, metrics.roll, 1, 0.5, 0.26
       );
     }
 

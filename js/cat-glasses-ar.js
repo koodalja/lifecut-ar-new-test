@@ -9,6 +9,7 @@
   const MEDIAPIPE_VERSION = '1.2.3'; // 기존 프로젝트에서 작동한 버전 유지
   const CDN = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
   const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  const DEBUG_LANDMARKS = new URLSearchParams(window.location.search).get('ar-debug') === '1';
 
   const SETTINGS = Object.freeze({
     earsScale: 1.38,      // 얼굴 윤곽 너비에 대한 '귀 두 개 전체' 폭
@@ -463,12 +464,97 @@
       }
     }
 
+    // object-fit: cover와 셀카 좌우 반전을 영상 요소의 실제 크기에 맞춰 계산합니다.
+    function getPreviewTransform(stageBounds, videoBounds, imageWidth, imageHeight) {
+      if (videoBounds.width <= 0 || videoBounds.height <= 0
+          || imageWidth <= 0 || imageHeight <= 0) return null;
+      const scale = Math.max(videoBounds.width / imageWidth, videoBounds.height / imageHeight);
+      const cropX = (videoBounds.width - imageWidth * scale) / 2;
+      const cropY = (videoBounds.height - imageHeight * scale) / 2;
+      return {
+        scale: scale,
+        offsetX: videoBounds.left - stageBounds.left + videoBounds.width - cropX,
+        offsetY: videoBounds.top - stageBounds.top + cropY
+      };
+    }
+
+    // 지정한 영상 좌표에 화면 크기가 일정한 테두리 점을 그립니다.
+    function drawLandmarkPoint(context, x, y, color, radius, scale) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      context.beginPath();
+      context.arc(x, y, radius / scale, 0, Math.PI * 2);
+      context.fillStyle = color;
+      context.fill();
+      context.lineWidth = 2 / scale;
+      context.strokeStyle = '#fff';
+      context.stroke();
+    }
+
+    // 눈·코·입 랜드마크와 안경 중심을 미리보기 전용 점으로 표시합니다.
+    function drawLandmarkDiagnostics(context, face, imageWidth, imageHeight, scale) {
+      const outerLeftEye = face[33], innerLeftEye = face[133];
+      const innerRightEye = face[362], outerRightEye = face[263];
+      const nose = face[1], mouthTop = face[13], mouthBottom = face[14];
+      const cornerRadius = 3.5, pointRadius = 5.5;
+
+      context.save();
+      [outerLeftEye, innerLeftEye, innerRightEye, outerRightEye].forEach(point => {
+        if (point) {
+          drawLandmarkPoint(
+            context, point.x * imageWidth, point.y * imageHeight,
+            '#76d7ff', cornerRadius, scale
+          );
+        }
+      });
+
+      if (outerLeftEye && innerLeftEye) {
+        drawLandmarkPoint(
+          context,
+          (outerLeftEye.x + innerLeftEye.x) * imageWidth / 2,
+          (outerLeftEye.y + innerLeftEye.y) * imageHeight / 2,
+          '#ffd740', pointRadius, scale
+        );
+      }
+      if (innerRightEye && outerRightEye) {
+        drawLandmarkPoint(
+          context,
+          (innerRightEye.x + outerRightEye.x) * imageWidth / 2,
+          (innerRightEye.y + outerRightEye.y) * imageHeight / 2,
+          '#ffd740', pointRadius, scale
+        );
+      }
+      if (outerLeftEye && outerRightEye) {
+        drawLandmarkPoint(
+          context,
+          (outerLeftEye.x + outerRightEye.x) * imageWidth / 2,
+          (outerLeftEye.y + outerRightEye.y) * imageHeight / 2,
+          '#fff', 3.5, scale
+        );
+      }
+      if (nose) {
+        drawLandmarkPoint(
+          context, nose.x * imageWidth, nose.y * imageHeight,
+          '#00e5ff', pointRadius, scale
+        );
+      }
+      if (mouthTop && mouthBottom) {
+        drawLandmarkPoint(
+          context,
+          (mouthTop.x + mouthBottom.x) * imageWidth / 2,
+          (mouthTop.y + mouthBottom.y) * imageHeight / 2,
+          '#ff4081', pointRadius, scale
+        );
+      }
+      context.restore();
+    }
+
     // 추적한 얼굴 위치에 맞춰 미리보기 AR 장식을 다시 그립니다.
     function paintPreview() {
       if (!videoActive()) return;
-      const bounds = stage.getBoundingClientRect();
-      const width = bounds.width;
-      const height = bounds.height;
+      const stageBounds = stage.getBoundingClientRect();
+      const videoBounds = video.getBoundingClientRect();
+      const width = stageBounds.width;
+      const height = stageBounds.height;
       if (width <= 0 || height <= 0) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.round(width * dpr);
@@ -484,13 +570,15 @@
       if (!latestFace) return;
       const imageW = video.videoWidth;
       const imageH = video.videoHeight;
-      const cover = Math.max(width / imageW, height / imageH);
-      const offsetX = (width - imageW * cover) / 2;
-      const offsetY = (height - imageH * cover) / 2;
+      const transform = getPreviewTransform(stageBounds, videoBounds, imageW, imageH);
+      if (!transform) return;
       context.save();
-      context.translate(offsetX, offsetY);
-      context.scale(cover, cover);
+      context.translate(transform.offsetX, transform.offsetY);
+      context.scale(-transform.scale, transform.scale);
       drawSelected(context, latestFace, imageW, imageH, video, performance.now());
+      if (DEBUG_LANDMARKS) {
+        drawLandmarkDiagnostics(context, latestFace, imageW, imageH, transform.scale);
+      }
       context.restore();
     }
 
@@ -516,8 +604,13 @@
           stopTracking();
           return;
         }
-        updateStatus(latestFace ? '얼굴 추적 중' : '얼굴을 카메라 중앙에 맞춰 주세요');
-        paintPreview(); // 색보정은 매 프레임 대신 약 13fps로 갱신
+        const trackingMessage = latestFace
+          ? '얼굴 추적 중'
+          : '얼굴을 카메라 중앙에 맞춰 주세요';
+        updateStatus(DEBUG_LANDMARKS
+          ? trackingMessage + ' · 눈 중심 노랑 / 안경 중심 흰색 / 코 하늘색 / 입 분홍'
+          : trackingMessage);
+        paintPreview(); // 얼굴 위치와 장식을 같은 추적 주기로 갱신합니다.
       }
       raf = requestAnimationFrame(trackingLoop);
     }

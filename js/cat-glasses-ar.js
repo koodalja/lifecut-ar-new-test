@@ -1,4 +1,4 @@
-/* 고영희씨 AR: 8개 얼굴 필터와 별도 뽀샤시 보정
+/* 고영희씨 AR: 6개 얼굴 필터와 별도 뽀샤시 보정
  * 기존 FaceLandmarker 1개로 카메라 미리보기와 저장 사진에 같은 효과를 적용합니다.
  * 주의: 이 버전은 얼굴 영역의 밝기/대비/채도를 부드럽게 조절하며
  *       피부 질감 리터칭이나 얼굴형 변경 기능은 아닙니다.
@@ -27,9 +27,7 @@
     { key: 'whiskers', label: '고영희씨 냥수염', asset: 'images/filters/cat-whiskers.png' },
     { key: 'blush', label: '고영희씨 발그레', asset: 'images/filters/pink-blush.png' },
     { key: 'nose', label: '고영희씨 코찡긋', asset: 'images/filters/cat-nose.png' },
-    { key: 'sparkle', label: '고영희씨 별난냥', asset: 'images/filters/sparkle.png' },
-    { key: 'bubblegum', label: '고영희씨 껌씹냥', asset: 'images/filters/bubblegum.png' },
-    { key: 'party', label: '고영희씨 흥폭발', asset: 'images/filters/party-headphones.png' }
+    { key: 'bubblegum', label: '고영희씨 껌씹냥', asset: 'images/filters/bubblegum.png' }
   ];
 
   // MediaPipe 얼굴 윤곽선: 이마 -> 오른쪽 턱 -> 턱끝 -> 왼쪽 턱 -> 이마
@@ -336,17 +334,6 @@
       );
     }
 
-    // PNG 안의 양쪽 큰 별을 두 볼 랜드마크 간격과 높이에 맞춥니다.
-    function drawSparkle(context, face, width, height) {
-      const metrics = getFaceMetrics(face, width, height);
-      if (!metrics || metrics.cheekSpan <= 0) return false;
-      return drawFaceGraphic(
-        context, filterGraphics.sparkle, metrics.cheekCenterX,
-        metrics.cheekCenterY,
-        metrics.cheekSpan / 0.6, metrics.roll, 1, 0.5, 0.36
-      );
-    }
-
     // 풍선껌 PNG의 코를 얼굴 코에 맞춰 입 부분까지 자연스럽게 덮습니다.
     function drawBubblegum(context, face, width, height, timestamp) {
       const metrics = getFaceMetrics(face, width, height);
@@ -357,40 +344,6 @@
         context, filterGraphics.bubblegum, metrics.noseX,
         metrics.noseY,
         drawWidth, metrics.roll, pulse, 0.5, 0.25
-      );
-    }
-
-    // 핑크·하늘색·노랑 조명을 얼굴 주변에 부드럽게 비춥니다.
-    function drawPartyLights(context, metrics, timestamp) {
-      const pulse = 0.24 + (Math.sin(timestamp / 260) + 1) * 0.07;
-      const radius = metrics.faceWidth * 0.42;
-      const lights = [
-        { x: metrics.centerX - metrics.faceWidth * 0.52, y: metrics.foreheadY + metrics.faceWidth * 0.34, color: '255, 55, 153' },
-        { x: metrics.centerX + metrics.faceWidth * 0.52, y: metrics.foreheadY + metrics.faceWidth * 0.34, color: '48, 203, 255' },
-        { x: metrics.centerX, y: metrics.foreheadY - metrics.faceWidth * 0.16, color: '255, 220, 55' }
-      ];
-
-      context.save();
-      context.globalCompositeOperation = 'screen';
-      lights.forEach(light => {
-        const gradient = context.createRadialGradient(light.x, light.y, 0, light.x, light.y, radius);
-        gradient.addColorStop(0, 'rgba(' + light.color + ', ' + pulse + ')');
-        gradient.addColorStop(1, 'rgba(' + light.color + ', 0)');
-        context.fillStyle = gradient;
-        context.fillRect(light.x - radius, light.y - radius, radius * 2, radius * 2);
-      });
-      context.restore();
-    }
-
-    // PNG의 머리띠 기준점을 이마 위에 두고 이어컵이 양쪽 귀를 감싸게 합니다.
-    function drawPartyHeadphones(context, face, width, height, timestamp) {
-      const metrics = getFaceMetrics(face, width, height);
-      if (!metrics) return false;
-      drawPartyLights(context, metrics, timestamp);
-      return drawFaceGraphic(
-        context, filterGraphics.party, metrics.centerX,
-        metrics.foreheadY - metrics.faceWidth * 0.08,
-        metrics.faceWidth * 1.9, metrics.roll, 1, 0.5, 0.26
       );
     }
 
@@ -451,16 +404,12 @@
       const animationTime = Number.isFinite(timestamp) ? timestamp : performance.now();
       if (toneEnabled) applyFaceTone(context, source, face, width, height);
       if (enabledFilters.blush) drawBlush(context, face, width, height);
-      if (enabledFilters.sparkle) drawSparkle(context, face, width, height);
       if (enabledFilters.whiskers) drawWhiskers(context, face, width, height);
       if (enabledFilters.nose) drawNose(context, face, width, height);
       if (enabledFilters.heartPop) drawHeartPop(context, face, width, height);
       if (enabledFilters.catEars) drawEars(context, face, width, height);
       if (enabledFilters.bubblegum) {
         drawBubblegum(context, face, width, height, animationTime);
-      }
-      if (enabledFilters.party) {
-        drawPartyHeadphones(context, face, width, height, animationTime);
       }
     }
 

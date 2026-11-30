@@ -17,7 +17,7 @@
     toneContrast: 1.03,
     toneSaturation: 1.04,
     faceFeatherRatio: 0.035, // 얼굴 마스크 경계 부드럽게
-    detectionInterval: 75   // 약 13fps로 얼굴 추적
+    detectionInterval: 33   // 얼굴 위치가 늦게 따라오지 않도록 최대 약 30fps로 추적
   });
 
   const AR_FILTERS = [
@@ -217,20 +217,24 @@
       return results?.faceLandmarks?.[0] ?? null;
     }
 
-    // 얼굴 특징점에서 얼굴 폭·눈 기울기·코와 입 위치를 한 번 계산합니다.
+    // 얼굴 특징점에서 얼굴 폭·눈·볼·코·입 위치와 기울기를 계산합니다.
     function getFaceMetrics(face, width, height) {
       if (!face) return null;
       const forehead = face[10], chin = face[152];
       const leftSide = face[234], rightSide = face[454];
       const leftEye = face[33], rightEye = face[263];
-      const nose = face[1], mouthLeft = face[61], mouthRight = face[291];
+      const leftCheek = face[117], rightCheek = face[346];
+      const nose = face[1], mouthTop = face[13], mouthBottom = face[14];
       if (!forehead || !chin || !leftSide || !rightSide
-          || !leftEye || !rightEye || !nose || !mouthLeft || !mouthRight) return null;
+          || !leftEye || !rightEye || !leftCheek || !rightCheek
+          || !nose || !mouthTop || !mouthBottom) return null;
 
       const leftX = leftSide.x * width, leftY = leftSide.y * height;
       const rightX = rightSide.x * width, rightY = rightSide.y * height;
       const eyeLeftX = leftEye.x * width, eyeLeftY = leftEye.y * height;
       const eyeRightX = rightEye.x * width, eyeRightY = rightEye.y * height;
+      const cheekLeftX = leftCheek.x * width, cheekLeftY = leftCheek.y * height;
+      const cheekRightX = rightCheek.x * width, cheekRightY = rightCheek.y * height;
       const faceWidth = Math.hypot(rightX - leftX, rightY - leftY);
       if (!Number.isFinite(faceWidth) || faceWidth < 25) return null;
 
@@ -243,10 +247,12 @@
         eyeCenterX: (eyeLeftX + eyeRightX) / 2,
         eyeCenterY: (eyeLeftY + eyeRightY) / 2,
         eyeSpan: Math.hypot(eyeRightX - eyeLeftX, eyeRightY - eyeLeftY),
+        cheekCenterX: (cheekLeftX + cheekRightX) / 2,
+        cheekCenterY: (cheekLeftY + cheekRightY) / 2,
         noseX: nose.x * width,
         noseY: nose.y * height,
-        mouthX: ((mouthLeft.x + mouthRight.x) / 2) * width,
-        mouthY: ((mouthLeft.y + mouthRight.y) / 2) * height,
+        mouthX: ((mouthTop.x + mouthBottom.x) / 2) * width,
+        mouthY: ((mouthTop.y + mouthBottom.y) / 2) * height,
         roll: Math.atan2(eyeRightY - eyeLeftY, eyeRightX - eyeLeftX)
       };
     }
@@ -300,13 +306,13 @@
       );
     }
 
-    // 양쪽 볼터치를 얼굴 폭에 맞춰 배치합니다.
+    // 양쪽 볼 랜드마크의 중간에 두 볼터치를 함께 배치합니다.
     function drawBlush(context, face, width, height) {
       const metrics = getFaceMetrics(face, width, height);
       if (!metrics) return false;
       return drawFaceGraphic(
-        context, filterGraphics.blush, metrics.centerX,
-        metrics.mouthY - metrics.faceWidth * 0.08,
+        context, filterGraphics.blush, metrics.cheekCenterX,
+        metrics.cheekCenterY,
         metrics.faceWidth * 1.18, metrics.roll
       );
     }
@@ -341,7 +347,7 @@
       const bounce = Math.sin(timestamp / 240) * metrics.faceWidth * 0.012;
       return drawFaceGraphic(
         context, filterGraphics.bubblegum, metrics.mouthX,
-        metrics.noseY + metrics.faceWidth * 0.19 + bounce,
+        metrics.mouthY + metrics.faceWidth * 0.12 + bounce,
         metrics.faceWidth * 0.84, metrics.roll, pulse
       );
     }
@@ -576,17 +582,24 @@
     };
     window.captureShot = async function (...args) {
       const shot = await originalCaptureShot.apply(this, args);
-      if (!anyEnabled() || !detector || !shot || typeof shot.getContext !== 'function') return shot;
+      if (!anyEnabled() || !shot || typeof shot.getContext !== 'function') return shot;
+      if (!detector) {
+        throw new Error('얼굴 추적기가 준비되지 않아 AR 사진을 만들지 못했어요.');
+      }
       try {
-        const freshFace = detectFace() || latestFace;
+        const freshFace = detectFace();
+        latestFace = freshFace;
         if (freshFace) {
           const context = shot.getContext('2d');
           if (context) {
             drawSelected(context, freshFace, shot.width, shot.height, shot, performance.now());
+          } else {
+            throw new Error('촬영 사진에 AR 필터를 그릴 수 없습니다.');
           }
         }
       } catch (error) {
-        console.warn('[고영희 AR] AR 또는 보정 적용 실패: 기본 사진을 유지합니다.', error);
+        console.error('[고영희 AR] 촬영 사진 AR 적용 실패:', error);
+        throw new Error('촬영 사진에 AR 필터를 적용하지 못했어요. 다시 촬영해 주세요.');
       }
       return shot;
     };

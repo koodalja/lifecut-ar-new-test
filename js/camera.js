@@ -11,7 +11,10 @@ async function startCamera(video) {
   }
 
   var stream = await navigator.mediaDevices.getUserMedia({
-    video: true,
+    video: {
+      // 휴대폰에서는 셀카용 전면 카메라를 우선 사용합니다.
+      facingMode: { ideal: "user" }
+    },
     audio: false
   });
 
